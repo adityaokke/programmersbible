@@ -78,6 +78,9 @@ const { node, learnFirst, next } = Astro.props;
   .after { border-color: var(--accent); }
   .after p { color: var(--accent); }
   .after li::before { color: var(--accent); }
+  /* Topic names in the text color, as on the map panel: the column colors carry the meaning. */
+  .group a { color: var(--fg); }
+  .group a:hover { color: var(--accent); }
   .here {
     flex: none;
     padding: 0.5rem 0.6rem;

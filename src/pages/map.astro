@@ -306,11 +306,11 @@ const data = {
 };
 ---
 
-<Base title="Map" description="Every topic on one map, with arrows from what you learn first to what it unlocks. Zoom in to see more topics and what each one is about.">
+<Base title="Map" description="Every topic on one map, with arrows from each topic to what it leads to. Zoom in to see more topics and what each one is about.">
   <h1 class="visually-hidden">Map</h1>
   <p class="muted map-intro">
     Every topic, and what you need to know first. Zoom out to see the big parts; zoom in to see each topic and
-    what it is about. Tap a topic to see what to learn before it. Prefer a list? Follow the <a href="/path/first-chapter">First Chapter</a>.
+    what it is about. Tap a topic to see what to learn first and what it leads to. Prefer a list? Follow the <a href="/path/first-chapter">First Chapter</a>.
   </p>
 
   <ul class="map-legend small muted">
@@ -319,7 +319,7 @@ const data = {
     <li><span class="dot project"></span> Project</li>
     <li><span class="dot not-ready"></span> Not ready yet</li>
     <li id="legend-read" hidden><span class="dot read"></span> Read by you. The ✓ button lights up all of them and the arrows between them.</li>
-    <li>Bigger dot: more topics build on it. Arrows point from what you learn first to what it unlocks.</li>
+    <li>Bigger dot: more topics build on it. Arrows point from each topic to what it leads to.</li>
   </ul>
 
   <div class="map-wrap">
@@ -660,9 +660,9 @@ const data = {
           "transition-duration": 250,
         },
       },
-      // A tapped topic, everything it needs and everything it unlocks.
+      // A tapped topic, everything it needs and everything it leads to.
       { selector: ".faded", style: { opacity: 0.12 } },
-      // Arrows into the tapped topic (learn first) and out of it (unlocks) get their own colors.
+      // Arrows into the tapped topic (learn first) and out of it (leads to) get their own colors.
       { selector: "edge.lit", style: { opacity: 1, width: 2.5, "arrow-scale": 1 } },
       // Tapping a read topic lights up every read topic, and the arrows between them, in the same color.
       // It comes before "before" and "after", so the tapped topic's own arrows keep their colors.
@@ -896,7 +896,7 @@ const data = {
   });
   cy.on("tapend", () => (dragFrom = null));
 
-  // Tapping a topic lights up what to learn first and what it unlocks.
+  // Tapping a topic lights up what to learn first and what it leads to.
   const panel = document.getElementById("map-panel")!;
   const $ = (id: string) => document.getElementById(id)!;
   const kind: Record<string, string> = { concept: "Topic", event: "History", project: "Project", hub: "Overview" };
@@ -989,7 +989,7 @@ const data = {
     $("panel-summary").textContent = d.summary;
     if (direct.needs.length) listTopics($("panel-requires"), "Learn first", direct.needs);
     else $("panel-requires").textContent = "Nothing to learn first: you can start here.";
-    listTopics($("panel-leads"), "Unlocks", direct.unlocks);
+    listTopics($("panel-leads"), "Leads to", direct.unlocks);
     $("panel-leads-row").hidden = !direct.unlocks.length;
     const read = $("panel-read") as HTMLAnchorElement;
     read.href = d.url;
