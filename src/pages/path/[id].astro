@@ -1,7 +1,7 @@
 ---
 import Base from "../../layouts/Base.astro";
 import PathTopic from "../../components/PathTopic.astro";
-import { allPaths, pathNumbers } from "../../lib/content.ts";
+import { allPaths, beforePath, isReadable, nodeUrl, pathNumbers } from "../../lib/content.ts";
 import type { PathFile } from "../../../schema/node.ts";
 
 export function getStaticPaths() {
@@ -12,6 +12,8 @@ const { path } = Astro.props as { path: PathFile };
 // In-order topics are numbered through the whole path. Topics of "any order" and "choose one" parts
 // get a dot instead: their order does not matter.
 const numbers = pathNumbers(path);
+// Topics this path's pages build on that are not on the path. None for a path that starts from zero.
+const before = beforePath(path);
 ---
 
 <Base title={path.title} description={path.description}>
@@ -19,6 +21,27 @@ const numbers = pathNumbers(path);
     <p class="small muted" style="margin-bottom: -1rem"><a href="/paths">Learning paths</a> ›</p>
     <h1 id="path-title">{path.title}</h1>
     {path.description && <p class="muted">{path.description}</p>}
+
+    {
+      before.length > 0 && (
+        <aside class="before-path" aria-labelledby="before-title">
+          <h2 id="before-title">Before this path</h2>
+          <p class="small muted">
+            Some topics on this path build on {before.length === 1 ? "this topic" : `these ${before.length} topics`}, which
+            {before.length === 1 ? " is" : " are"} not on it. Read {before.length === 1 ? "it" : "them"} first, or skip the
+            ones you already know.
+          </p>
+          <ul class="before-list">
+            {before.map((n) => (
+              <li data-node={isReadable(n) ? n.id : undefined}>
+                <a href={nodeUrl(n.id)}>{n.title}</a>
+                {!isReadable(n) && <span class="small muted"> · not ready yet</span>}
+              </li>
+            ))}
+          </ul>
+        </aside>
+      )
+    }
 
     {
       path.sections.map((section) => (
@@ -58,6 +81,14 @@ const numbers = pathNumbers(path);
   .choice { padding: 0.25rem 1rem 0.75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
   .choice h3 { margin: 0.5rem 0; font-size: 1.05rem; }
   .choice :global(.node-list li:last-child) { border-bottom: 0; }
+  /* "Before this path": a quiet box above the parts, two columns where there is room. */
+  .before-path { margin: 1.5rem 0 0; padding: 0.75rem 1.25rem 1rem; border: 1px solid var(--line); border-left: 3px solid var(--event); border-radius: 10px; background: var(--card); }
+  .before-path h2 { margin: 0.25rem 0 0.25rem; font-size: 1.05rem; }
+  .before-path p { margin: 0 0 0.6rem; }
+  .before-list { list-style: none; margin: 0; padding: 0; columns: 2 14rem; column-gap: 1.5rem; }
+  .before-list li { position: relative; padding-left: 1.1rem; break-inside: avoid; margin-bottom: 0.3rem; }
+  .before-list li::before { content: "•"; position: absolute; left: 0.2rem; color: var(--event); font-weight: 700; }
+  .before-list li.is-read::before { content: "✓"; left: 0; color: var(--ok); }
 </style>
 
 <script>
@@ -74,8 +105,9 @@ const numbers = pathNumbers(path);
   // "12 of 31 read" after each part's heading and the path's title. Only topics that can be read
   // count: the ones that get a ✓ (data-node), not the ones "not ready yet".
   function showReadCounts(progress: Progress) {
-    const count = (root: ParentNode) => {
-      const topics = [...new Set([...root.querySelectorAll<HTMLElement>("[data-node]")].map((el) => el.dataset.node!))];
+    const count = (roots: ParentNode[]) => {
+      const items = roots.flatMap((root) => [...root.querySelectorAll<HTMLElement>("[data-node]")]);
+      const topics = [...new Set(items.map((el) => el.dataset.node!))];
       return { all: topics.length, read: topics.filter((id) => progress.nodes[id]?.status === "read").length };
     };
     const add = (heading: Element | null, { all, read }: { all: number; read: number }) => {
@@ -85,7 +117,9 @@ const numbers = pathNumbers(path);
       note.textContent = `· ${read} of ${all} read`;
       heading.append(" ", note);
     };
-    for (const section of document.querySelectorAll(".path-section")) add(section.querySelector("h2"), count(section));
-    add(document.getElementById("path-title"), count(document));
+    const sections = [...document.querySelectorAll(".path-section")];
+    for (const section of sections) add(section.querySelector("h2"), count([section]));
+    // The path's own topics only: "Before this path" is not part of the count.
+    add(document.getElementById("path-title"), count(sections));
   }
 </script>

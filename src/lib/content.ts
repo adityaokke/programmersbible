@@ -71,6 +71,21 @@ export function pathNumbers(path: PathFile): Map<string, number> {
   return numbers;
 }
 
+/**
+ * "Before this path": topics that the path's pages require but the path does not include.
+ * Only direct requirements: each of those pages lists its own "Learn first".
+ * In reading order: as they come in the First Chapter, then the other paths, then by title.
+ */
+export function beforePath(path: PathFile): Node[] {
+  const on = new Set(path.sections.flatMap(sectionTopics));
+  const outside = new Set([...on].flatMap((id) => nodeById.get(id)!.requires).filter((id) => !on.has(id)));
+  const order = new Map<string, number>();
+  const firstChapterFirst = [...allPaths].sort((a, b) => Number(b.id === "first-chapter") - Number(a.id === "first-chapter"));
+  for (const p of firstChapterFirst) for (const id of p.sections.flatMap(sectionTopics)) if (!order.has(id)) order.set(id, order.size);
+  const rank = (n: Node) => order.get(n.id) ?? Infinity;
+  return byIds([...outside]).sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
+}
+
 // The topics a part starts and ends with: one, or one per choice of a "choose one" part.
 function ends(section: PathSection, end: "first" | "last"): PathLink[] {
   const pick = (ids: string[]) => nodeById.get(end === "first" ? ids[0]! : ids[ids.length - 1]!)!;
