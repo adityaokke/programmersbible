@@ -35,14 +35,25 @@ const cards = ordered.map((path) => {
         ))
       }
     </ul>
+
+    <h2 class="other-ways">Another way to explore</h2>
+    <ul class="path-cards">
+      <li class="path-card">
+        <h3>
+          <span aria-hidden="true">📜</span> <a href="/timeline">Timeline</a>
+        </h3>
+        <p>Not a path: every history topic on one page, in date order, from the abacus to the smartphone.</p>
+      </li>
+    </ul>
   </div>
 </Base>
 
 <style>
   .path-cards { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; gap: 1rem; }
   .path-card { padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-  .path-card h2 { margin: 0 0 0.5rem; font-size: 1.25rem; }
+  .path-card h2, .path-card h3 { margin: 0 0 0.5rem; font-size: 1.25rem; }
   .path-card p { margin: 0.5rem 0 0; }
+  .other-ways { margin: 2rem 0 0; font-size: 1.1rem; }
 </style>
 
 <script>
