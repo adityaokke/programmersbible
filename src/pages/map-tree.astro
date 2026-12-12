@@ -1,0 +1,355 @@
+---
+// TRIAL: the map drawn as a tree that grows from the centre, one wedge per part, like the skill
+// trees in some games. Each part starts near the centre with its own first topics; the more topics
+// of the same part a topic needs first, the farther out it is. Lines between wedges show what one
+// part needs from another. Kept apart from /map until the maintainer decides between them.
+import Base from "../layouts/Base.astro";
+import { isReadable, nodes, nodeUrl } from "../lib/content.ts";
+
+const PARTS = [
+  { id: "machine", title: "The Machine" },
+  { id: "network", title: "The Network" },
+  { id: "web", title: "The Web" },
+  { id: "code", title: "Code" },
+] as const;
+
+const byId = new Map(nodes.map((n) => [n.id, n]));
+const samePart = (n: (typeof nodes)[number]) => n.requires.filter((r) => byId.get(r)!.part === n.part);
+
+// Steps from the centre: the longest chain of topics of the same part to read first.
+const depthMemo = new Map<string, number>();
+function depth(id: string): number {
+  if (!depthMemo.has(id)) depthMemo.set(id, Math.max(-1, ...samePart(byId.get(id)!).map(depth)) + 1);
+  return depthMemo.get(id)!;
+}
+const maxDepth = Math.max(...nodes.map((n) => depth(n.id)));
+
+// How many topics build on this one, directly or indirectly: bigger dots for foundations.
+const dependents = new Map<string, string[]>(nodes.map((n) => [n.id, []]));
+for (const n of nodes) for (const r of n.requires) dependents.get(r)?.push(n.id);
+function reach(id: string, seen = new Set<string>()): Set<string> {
+  for (const d of dependents.get(id) ?? []) if (!seen.has(d)) reach(d, seen.add(d));
+  return seen;
+}
+const weights = new Map(nodes.map((n) => [n.id, reach(n.id).size]));
+const maxWeight = Math.max(...weights.values(), 1);
+const dotSize = (id: string) => 6 + 9 * Math.sqrt(weights.get(id)! / maxWeight);
+
+const radius = (d: number) => 170 + 80 * d;
+
+// One wedge per part, sized by how many topics it has, starting at the top and going clockwise.
+const TAU = Math.PI * 2;
+const START = -Math.PI / 2;
+const wedges = new Map<string, { from: number; to: number; title: string }>();
+{
+  let at = START;
+  for (const p of PARTS) {
+    const share = (nodes.filter((n) => n.part === p.id).length / nodes.length) * TAU;
+    wedges.set(p.id, { from: at, to: at + share, title: p.title });
+    at += share;
+  }
+}
+
+const angle = new Map<string, number>();
+// Average direction of the topics to read first: a topic sits outside the ones it builds on.
+function meanAngle(ids: string[]): number {
+  const x = ids.reduce((s, id) => s + Math.cos(angle.get(id)!), 0);
+  const y = ids.reduce((s, id) => s + Math.sin(angle.get(id)!), 0);
+  return Math.atan2(y, x);
+}
+// An angle moved into [from, to): the same direction, counted from the wedge's start.
+function into(a: number, from: number): number {
+  while (a < from) a += TAU;
+  while (a >= from + TAU) a -= TAU;
+  return a;
+}
+
+const GAP = 34; // the least room between two dots on one ring
+for (let d = 0; d <= maxDepth; d++) {
+  const r = radius(d);
+  for (const p of PARTS) {
+    const w = wedges.get(p.id)!;
+    const ring = nodes.filter((n) => depth(n.id) === d && n.part === p.id);
+    if (!ring.length) continue;
+    const g = GAP / r;
+    const lo = w.from + g * 0.7;
+    const hi = w.to - g * 0.7;
+    const mid = (w.from + w.to) / 2;
+    const placed = ring
+      .map((n) => {
+        const inner = samePart(n);
+        const a = inner.length ? into(meanAngle(inner), w.from) : mid;
+        return { id: n.id, a: Math.min(hi, Math.max(lo, a)) };
+      })
+      .sort((a, b) => a.a - b.a || a.id.localeCompare(b.id));
+    // Fan the ring out over its wedge, in the order of the topics it builds on: half way between
+    // an even spread and the direction of those topics.
+    placed.forEach((q, i) => (q.a = 0.5 * q.a + 0.5 * (lo + ((hi - lo) * (i + 0.5)) / placed.length)));
+    if (placed.length > 1 && (placed.length - 1) * g > hi - lo) {
+      placed.forEach((q, i) => (q.a = lo + ((hi - lo) * i) / (placed.length - 1)));
+    } else {
+      // Push apart, then move the group back so it stays centred on where its dots wanted to be,
+      // without leaving the wedge.
+      const wanted = placed.reduce((s, q) => s + q.a, 0) / placed.length;
+      for (let i = 1; i < placed.length; i++) placed[i]!.a = Math.max(placed[i]!.a, placed[i - 1]!.a + g);
+      const now = placed.reduce((s, q) => s + q.a, 0) / placed.length;
+      const shift = Math.max(lo - placed[0]!.a, Math.min(hi - placed.at(-1)!.a, wanted - now));
+      for (const q of placed) q.a += shift;
+    }
+    for (const q of placed) angle.set(q.id, q.a);
+  }
+}
+
+const round = (v: number) => Math.round(v * 10) / 10;
+const pos = new Map(
+  nodes.map((n) => {
+    const r = radius(depth(n.id));
+    const a = angle.get(n.id)!;
+    return [n.id, { x: round(r * Math.cos(a)), y: round(r * Math.sin(a)) }];
+  }),
+);
+
+const dots = nodes
+  .map((n) => ({
+    id: n.id,
+    title: n.title.replace(/:.*$/, ""),
+    fullTitle: n.title,
+    readable: isReadable(n),
+    requires: n.requires,
+    size: round(dotSize(n.id)),
+    big: weights.get(n.id)! / maxWeight > 0.12 || (depth(n.id) === 0 && n.requires.length === 0),
+    ...pos.get(n.id)!,
+  }))
+  .sort((a, b) => a.title.localeCompare(b.title));
+const lines = nodes.flatMap((n) =>
+  n.requires.map((r) => ({ from: r, to: n.id, cross: byId.get(r)!.part !== n.part, a: pos.get(r)!, b: pos.get(n.id)! })),
+);
+
+// The drawing reaches just past the farthest dot.
+const outer = Math.ceil(Math.max(...dots.map((d) => Math.max(Math.abs(d.x), Math.abs(d.y))))) + 90;
+const ringRadii = Array.from({ length: maxDepth + 1 }, (_, i) => round(radius(i)));
+const wedgeEdges = [...wedges.values()].map((w) => ({ x: round(outer * Math.cos(w.from)), y: round(outer * Math.sin(w.from)) }));
+// Each part's name sits just outside the end of its branch.
+const wedgeLabels = [...wedges].map(([part, w]) => {
+  const a = (w.from + w.to) / 2;
+  const r = radius(Math.max(...nodes.filter((n) => n.part === part).map((n) => depth(n.id)))) + 60;
+  return { title: w.title, x: round(r * Math.cos(a)), y: round(r * Math.sin(a)) };
+});
+const requiresJson = JSON.stringify(Object.fromEntries(nodes.map((n) => [n.id, n.requires])));
+---
+
+<Base title="Map (trial: tree)" noindex description="A trial map: every topic in a tree that grows from the centre, one wedge per part.">
+  <h1>Map: the tree <span class="trial">Trial</span></h1>
+  <p class="intro">
+    Each part of the guide is a branch that starts near the middle. Each step outward builds on the topics behind it,
+    and lines between branches show what one part needs from another.
+    Sign in and mark topics as read to see your own tree light up, or <button type="button" id="example" class="link-button">show an example</button>.
+  </p>
+  <p class="legend" aria-hidden="true">
+    <span><i class="key key-read"></i> Read</span>
+    <span><i class="key key-ready"></i> Ready to read next</span>
+    <span><i class="key key-later"></i> Later</span>
+  </p>
+
+  <div class="frame">
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+      <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+      <button type="button" id="zoom-reset" aria-label="Show the whole tree">⤢</button>
+    </div>
+    <svg id="tree" viewBox={`${-outer} ${-outer} ${outer * 2} ${outer * 2}`} data-outer={outer} data-requires={requiresJson} role="group" aria-label="Tree of all topics. The list of topics under the tree has the same links.">
+      <g class="wedges">
+        {wedgeEdges.map((e) => <line x1="0" y1="0" x2={e.x} y2={e.y} />)}
+        {ringRadii.map((r) => <circle r={r} />)}
+      </g>
+      <g class="wedge-titles">{wedgeLabels.map((l) => <text x={l.x} y={l.y}>{l.title}</text>)}</g>
+      <g class="lines">
+        {lines.map((l) => <line data-from={l.from} data-to={l.to} class:list={{ cross: l.cross }} x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} />)}
+      </g>
+      <g class="dots">
+        {
+          dots.map((d) => (
+            <a href={d.readable ? nodeUrl(d.id) : undefined} data-id={d.id} class:list={["dot", { big: d.big, unready: !d.readable }]} aria-hidden="true" tabindex="-1">
+              <title>{d.fullTitle}{d.readable ? "" : " (not ready yet)"}</title>
+              <circle cx={d.x} cy={d.y} r={d.size} />
+              <text x={d.x} y={round(d.y + d.size + 11)}>{d.title}</text>
+            </a>
+          ))
+        }
+      </g>
+    </svg>
+  </div>
+
+  <details class="all">
+    <summary>All {dots.length} topics as a list</summary>
+    <ul>
+      {dots.map((d) => <li data-node={d.id}>{d.readable ? <a href={nodeUrl(d.id)}>{d.fullTitle}</a> : <span>{d.fullTitle} · not ready yet</span>}</li>)}
+    </ul>
+  </details>
+</Base>
+
+<style>
+  .trial { font-size: 0.5em; vertical-align: middle; border: 1px solid var(--event); color: var(--event); border-radius: 999px; padding: 0.1em 0.6em; }
+  .intro { color: var(--muted); max-width: 46rem; }
+  .link-button { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; cursor: pointer; }
+  .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; color: var(--muted); font-size: 0.9rem; }
+  .key { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; vertical-align: -0.1rem; border: 2px solid var(--muted); }
+  .key-read { background: var(--ok); border-color: var(--ok); }
+  .key-ready { background: var(--card); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .key-later { opacity: 0.4; }
+
+  .frame { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; touch-action: none; }
+  svg { display: block; width: 100%; height: min(80vh, 900px); cursor: grab; user-select: none; }
+  svg.dragging { cursor: grabbing; }
+  .zoom { position: absolute; top: 0.5rem; right: 0.5rem; display: flex; flex-direction: column; gap: 0.3rem; z-index: 1; }
+  .zoom button { width: 2.2rem; height: 2.2rem; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 8px; font-size: 1.1rem; cursor: pointer; }
+
+  .wedges line { stroke: var(--line); stroke-width: 2; }
+  .wedges circle { fill: none; stroke: var(--line); stroke-width: 0.6; stroke-dasharray: 2 6; }
+  .wedge-titles text { fill: var(--muted); font-size: 22px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; letter-spacing: 0.08em; text-transform: uppercase; }
+  .lines line { stroke: var(--muted); stroke-opacity: 0.45; stroke-width: 1.4; }
+  .lines line.cross { stroke-opacity: 0.18; stroke-dasharray: 4 5; }
+  .dot circle { fill: var(--card); stroke: var(--fg); stroke-width: 1.6; }
+  .dot.unready circle { stroke-dasharray: 3 2; }
+  .dot text { fill: var(--fg); font-size: 10px; text-anchor: middle; display: none; pointer-events: none; }
+  .dot.big text { display: inline; }
+  svg.near .dot text { display: inline; }
+  .dot:hover circle, .dot:focus circle { stroke: var(--accent); stroke-width: 3; }
+  .dot:hover text { display: inline; font-weight: 700; }
+
+  /* With reading progress: read topics fill in, the next ones glow, the rest fade. */
+  svg.progress .dot circle { opacity: 0.35; }
+  svg.progress .dot text { opacity: 0.55; }
+  svg.progress .dot.read circle { opacity: 1; fill: var(--ok); stroke: var(--ok); }
+  svg.progress .dot.read text { opacity: 1; display: inline; }
+  svg.progress .dot.ready circle { opacity: 1; stroke: var(--accent); stroke-width: 3; filter: drop-shadow(0 0 5px var(--accent)); }
+  svg.progress .dot.ready text { opacity: 1; display: inline; font-weight: 700; }
+  svg.progress .lines line { stroke-opacity: 0.12; }
+  svg.progress .lines line.lit { stroke: var(--ok); stroke-opacity: 0.9; stroke-width: 2.5; }
+  svg.progress .lines line.next { stroke: var(--accent); stroke-opacity: 0.7; stroke-width: 2; }
+
+  .all { margin-top: 1rem; }
+  .all ul { columns: 3 14rem; }
+  .all li.is-read::marker { color: var(--ok); }
+</style>
+
+<script>
+  import { loadProgress, markReadTopics } from "../scripts/account.ts";
+
+  const svg = document.getElementById("tree") as unknown as SVGSVGElement;
+  const outer = Number(svg.dataset.outer);
+  const requires: Record<string, string[]> = JSON.parse(svg.dataset.requires!);
+
+  // ── Zoom and drag, by changing which part of the drawing the box shows.
+  const full = outer * 2;
+  let view = { x: -outer, y: -outer, w: full };
+  const show = () => {
+    svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.w}`);
+    svg.classList.toggle("near", view.w < full / 2.2);
+  };
+  const toDrawing = (clientX: number, clientY: number) => {
+    const box = svg.getBoundingClientRect();
+    // The drawing is square and centred in the box ("meet"), so one scale fits both directions.
+    const scale = view.w / Math.min(box.width, box.height);
+    return {
+      x: view.x + (clientX - box.left - (box.width - view.w / scale) / 2) * scale,
+      y: view.y + (clientY - box.top - (box.height - view.w / scale) / 2) * scale,
+    };
+  };
+  const zoomAt = (factor: number, at = { x: view.x + view.w / 2, y: view.y + view.w / 2 }) => {
+    const w = Math.min(full * 1.2, Math.max(full / 12, view.w / factor));
+    view = { x: at.x - ((at.x - view.x) * w) / view.w, y: at.y - ((at.y - view.y) * w) / view.w, w };
+    show();
+  };
+  svg.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, toDrawing(e.clientX, e.clientY));
+  }, { passive: false });
+  document.getElementById("zoom-in")!.addEventListener("click", () => zoomAt(1.5));
+  document.getElementById("zoom-out")!.addEventListener("click", () => zoomAt(1 / 1.5));
+  document.getElementById("zoom-reset")!.addEventListener("click", () => ((view = { x: -outer, y: -outer, w: full }), show()));
+
+  const pointers = new Map<number, { x: number; y: number }>();
+  let moved = 0;
+  let pinch = 0;
+  svg.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) moved = 0;
+    svg.classList.add("dragging");
+  });
+  svg.addEventListener("pointermove", (e) => {
+    const last = pointers.get(e.pointerId);
+    if (!last) return;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const before = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const [c, d] = [...pointers.values()];
+      const after = Math.hypot(c!.x - d!.x, c!.y - d!.y);
+      if (before > 0) zoomAt(after / before, toDrawing((c!.x + d!.x) / 2, (c!.y + d!.y) / 2));
+      pinch = 1;
+      moved += 10;
+      return;
+    }
+    const box = svg.getBoundingClientRect();
+    const scale = view.w / Math.min(box.width, box.height);
+    view.x -= (e.clientX - last.x) * scale;
+    view.y -= (e.clientY - last.y) * scale;
+    moved += Math.abs(e.clientX - last.x) + Math.abs(e.clientY - last.y);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    show();
+  });
+  const end = (e: PointerEvent) => {
+    pointers.delete(e.pointerId);
+    if (!pointers.size) {
+      svg.classList.remove("dragging");
+      pinch = 0;
+    }
+  };
+  svg.addEventListener("pointerup", end);
+  svg.addEventListener("pointercancel", end);
+  // A drag is not a click: do not open a topic at the end of one.
+  svg.addEventListener("click", (e) => {
+    if (moved > 6 || pinch) e.preventDefault();
+  }, true);
+
+  // ── Reading progress: read topics fill in; a topic is ready when everything it needs is read.
+  function light(read: Set<string>) {
+    svg.classList.add("progress");
+    for (const dot of svg.querySelectorAll<SVGAElement>(".dot")) {
+      const id = dot.dataset.id!;
+      const isRead = read.has(id);
+      dot.classList.toggle("read", isRead);
+      dot.classList.toggle("ready", !isRead && requires[id]!.every((r) => read.has(r)));
+    }
+    for (const line of svg.querySelectorAll<SVGLineElement>(".lines line")) {
+      const from = read.has(line.dataset.from!);
+      const to = read.has(line.dataset.to!);
+      line.classList.toggle("lit", from && to);
+      line.classList.toggle("next", from && !to && requires[line.dataset.to!]!.every((r) => read.has(r)));
+    }
+  }
+
+  const steps = new Map<string, number>();
+  const stepsOf = (id: string): number => {
+    if (!steps.has(id)) steps.set(id, Math.max(-1, ...requires[id]!.map(stepsOf)) + 1);
+    return steps.get(id)!;
+  };
+  const example = document.getElementById("example") as HTMLButtonElement;
+  example.addEventListener("click", () => {
+    // An example reader who has read everything up to three steps from the centre.
+    const read = new Set(Object.keys(requires).filter((id) => stepsOf(id) <= 3));
+    light(read);
+    example.textContent = "showing an example";
+    example.disabled = true;
+  });
+
+  loadProgress().then((progress) => {
+    if (!progress) return;
+    const read = new Set(Object.entries(progress.nodes).filter(([, p]) => p.status === "read").map(([id]) => id));
+    light(read);
+    markReadTopics(progress);
+  });
+
+  show();
+</script>
